@@ -343,3 +343,9 @@ Le pipeline de la PR #12 (49581392846) réussit : tests, Gitleaks et Trivy. Apr�
 Le Deploy Hook Render a déclenché le déploiement dep-dcgm6q0m7kps73983rp0 de l’image sha-528f7ef. La version saine est confirmée à la quatrième tentative. Le code saboté reste sur main pour l'expérience A2.3. Les journaux Render restent à relever ; le message HTTP 500 ne suffit pas à prouver le détail de l'exception serveur.
 
 Preuves : [PR #12](https://github.com/BLK185/Excuses-as-a-Service/pull/12), [pipeline main](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49581829133), sorties curl du 15 décembre 2026.
+
+## A2.3 — Smoke test avant publication
+
+Prédiction : le job image doit échouer sur GET /excuses/random (HTTP 500), après succès des tests, de Gitleaks et de Trivy. Le smoke test démarre une instance PostgreSQL 16 et l'image excuses:ci sur un réseau Docker isolé, contrôle /health puis /excuses/random avec curl -f. Les conteneurs et le réseau sont supprimés à la fin.
+
+La tentative de push direct sur main a été refusée (GH006 : PR obligatoire, contrôle test requis). La protection est conservée ; l'expérience est réalisée sur la PR #13, commit 2aad46f, avant annulation du patch 04. [Pipeline expérimental](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811). Résultat à constater après exécution du smoke test.
