@@ -233,9 +233,10 @@ Si cette condition était uniquement placée
 dans un step, le job pourrait être ignoré
 avant même d'atteindre ce step.
 
-Sur une pull request réussie, les jobs image
-et deploy sont ignorés, car aucune publication
-ni aucun déploiement ne sont nécessaires.
+À la fin du TP2, sur une pull request réussie, les jobs image
+et deploy étaient ignorés. Depuis le TP3, image exécute les scans
+et le smoke test sur les PR ; seuls la publication et le déploiement
+restent réservés aux pushes sur main.
 
 Un job ignoré n'est pas considéré comme un échec.
 
@@ -273,24 +274,11 @@ du commit 095500a.
 - Docker Login Action v3.5.0 épinglée sur SHA.
 - Docker Build Push Action v6.18.0 épinglée sur SHA.
 - Construction locale avec load: true.
-- Trivy 0.69.3.
+- Gitleaks v8.24.2 (scan de l'arbre courant, `--redact`).
+- Trivy 0.69.3 (`--severity HIGH,CRITICAL --exit-code 1`).
+- Scan de l'image sur PR et push ; authentification GHCR, publication et déploiement uniquement sur push main.
 - Blocage des vulnérabilités HIGH et CRITICAL.
 - Publication GHCR après validation du scan.
-
-## A2.1 — Prédictions
-
-| Patch | Résultat prédit | Justification |
-|---|---|---|
-| 01-test-casse | test en échec | Modification détectable par les tests. |
-| 02-dependance | PR potentiellement verte | Trivy est actuellement exécuté uniquement sur main. |
-| 03-secret | security en échec | Détection du secret par Gitleaks. |
-
-## A2.2 — Prédiction du patch 4
-
-Le pipeline pourrait rester vert si les tests
-existants ne couvrent pas le comportement affecté.
-
-
 
 ## A1.2 — Correction des vulnérabilités
 
@@ -303,10 +291,12 @@ valider le scan sans ignorer de vulnérabilité.
 
 Preuves :
 - Pipeline initial : 49578468512 (échec).
-- Pipeline corrigé : 49579493230 (réussite).
+- Pipeline corrigé : 49579493230 (réussite sur PR), puis 49579961408 (main, déploiement réussi).
 - PR #8 fusionnée.
 
-## A2.1 — Prédictions actualisées
+## A2.1 — Prédictions avant expérimentation
+
+La première hypothèse pour le patch 02 était une PR verte, car Trivy ne tournait initialement que sur main. Avant l'application des patchs, la PR #8 a étendu le scan aux PR ; la prédiction a donc été actualisée comme suit.
 
 | Patch | Job prédit en échec | Justification |
 |---|---|---|
@@ -321,15 +311,19 @@ Preuves :
 
 PR #9 : `test` échoue (`Expected: 3`, `Received: 4`, 1 test échoué sur 4). Cause : `src/excuses/excuses.service.ts:35`, incrément des votes de 2 au lieu de 1. Gitleaks réussit ; image et déploiement ignorés. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580633283).
 
+### Patch 02 — Dépendance vulnérable
+
+PR #10 : tests et Gitleaks réussis ; Trivy échoue sur minimist 1.2.5 (CVE-2021-44906, CRITICAL ; version corrigée 1.2.6 dans la branche 1.x). Log : `Total: 1 (HIGH: 0, CRITICAL: 1)` ; code de sortie 1. Cause : `package.json:34` et `package-lock.json:7027`. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580677232).
+
 ### Patch 03 — Secret fictif
 
 PR #11 : Gitleaks détecte un secret (`leaks found: 1`, code 1) dans `src/integrations/github.ts` à la ligne 3. Les tests réussissent ; image et déploiement ignorés. Prédiction confirmée. Valeur du secret non reproduite. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580722909).
 
-### Patch 02 — Dépendance vulnérable
-
-PR #10 : tests et Gitleaks réussis ; Trivy échoue sur minimist 1.2.5 (CVE-2021-44906). Cause : `package.json:34` et `package-lock.json:7027`. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580677232).
+Les PR #9, #10 et #11 ont été fermées sans fusion ; main est restée sur 528f7ef pendant ces trois expérimentations.
 
 ## A2.2 — Constat en production et rollback
+
+**Prédiction avant exécution :** le pipeline reste vert si les tests existants ne couvrent pas le comportement affecté ; une régression peut néanmoins apparaître en production.
 
 Le pipeline de la PR #12 (49581392846) réussit : tests, Gitleaks et Trivy. Après fusion (0c7cc3d), la version est confirmée par /version.
 
@@ -340,7 +334,7 @@ Le pipeline de la PR #12 (49581392846) réussit : tests, Gitleaks et Trivy. Apr�
 | /excuses | 200 | 200 |
 | /excuses/random | 500 Internal server error | 200 |
 
-Le Deploy Hook Render a déclenché le déploiement dep-dcgm6q0m7kps73983rp0 de l’image sha-528f7ef. La version saine est confirmée à la quatrième tentative. Le code saboté reste sur main pour l'expérience A2.3. Les journaux Render restent à relever ; le message HTTP 500 ne suffit pas à prouver le détail de l'exception serveur.
+Le Deploy Hook Render a déclenché le déploiement dep-dcgm6q0m7kps73983rp0 de l’image sha-528f7ef. La version saine est confirmée à la quatrième tentative. Le code saboté a été conservé sur main jusqu'à l'expérience A2.3. Les journaux Render restent à relever ; le message HTTP 500 ne suffit pas à prouver le détail de l'exception serveur.
 
 Preuves : [PR #12](https://github.com/BLK185/Excuses-as-a-Service/pull/12), [pipeline main](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49581829133), sorties curl du 15 décembre 2026.
 
@@ -348,15 +342,15 @@ Preuves : [PR #12](https://github.com/BLK185/Excuses-as-a-Service/pull/12), [pip
 
 Prédiction : le job image doit échouer sur GET /excuses/random (HTTP 500), après succès des tests, de Gitleaks et de Trivy. Le smoke test démarre une instance PostgreSQL 16 et l'image excuses:ci sur un réseau Docker isolé, contrôle /health puis /excuses/random avec curl -f. Les conteneurs et le réseau sont supprimés à la fin.
 
-La tentative de push direct sur main a été refusée (GH006 : PR obligatoire, contrôle test requis). La protection est conservée ; l'expérience est réalisée sur la PR #13, commit 2aad46f, avant annulation du patch 04. [Pipeline expérimental](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811). Résultat à constater après exécution du smoke test.
+La tentative de push direct sur main a été refusée (GH006 : PR obligatoire, contrôle test requis). La protection est conservée ; l'expérience est réalisée sur la PR #13, commit 2aad46f, avant annulation du patch 04. [Pipeline expérimental](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811).
 
 ### A2.3 — Résultat expérimental
 
-Pipeline 49583309811, PR #13 : tests, Gitleaks et Trivy réussis. Le smoke test échoue sur GET /excuses/random avec HTTP 500 ; le journal de l'application confirme l'erreur PostgreSQL `function rand() does not exist`. La publication GHCR est ignorée. La prédiction est confirmée. [Preuve GitHub Actions](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811). La prochaine étape consiste à annuler le patch 04 et à confirmer un smoke test vert.
+Pipeline 49583309811, PR #13 : tests, Gitleaks et Trivy réussis. Le smoke test échoue sur GET /excuses/random avec HTTP 500 ; le journal de l'application confirme l'erreur PostgreSQL `function rand() does not exist`. La publication GHCR est ignorée. La prédiction est confirmée. [Preuve GitHub Actions](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811).
 
 ### A2.3 — Correction et validation
 
-Le patch 04 a été annulé avec `git apply -R patches/04-piege-qui-passe.patch` (commit 9b3fe20). Le pipeline [49583544963](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583544963) valide test, security, Trivy et smoke test. La PR #13 est fusionnée (066839d). La protection de main a été conservée : la démonstration rouge puis verte a été effectuée sur PR ; la publication et le déploiement sont désactivés sur PR indépendamment du résultat du smoke test.
+Le patch 04 a été annulé avec `git apply -R patches/04-piege-qui-passe.patch` (commit 9b3fe20). Le pipeline [49583544963](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583544963) valide test, security, Trivy et smoke test. La PR #13 est fusionnée (066839d). Le [pipeline main 49584008488](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49584008488) est lancé ; validation finale du déploiement à confirmer. La protection de main a été conservée : la démonstration rouge puis verte a été effectuée sur PR ; la publication et le déploiement sont désactivés sur PR indépendamment du résultat du smoke test.
 
 ## A2.4 — Fiche d'incident — Tirage aléatoire indisponible
 
@@ -378,7 +372,7 @@ Dans le scénario du sujet, une référence uses: docker/build-push-action@v6 pe
 
 ### 2. Faux positif et faux négatif
 
-Un faux positif est une alerte alors qu'il n'existe pas de problème réel : Gitleaks peut reconnaître une chaîne de test inoffensive comme un secret ; Trivy peut signaler une vulnérabilité dont le code concerné n'est pas exploitable dans notre contexte (la CVE reste réelle). Un faux négatif est un problème réel non détecté : un secret dont le format ne correspond à aucune règle Gitleaks, ou une vulnérabilité encore absente de la base Trivy. Le faux négatif est ici le plus dangereux, car une image ou un secret problématique peut franchir les contrôles et atteindre la production. Un faux positif peut néanmoins bloquer une livraison légitime ; il doit être analysé avant toute exception.
+Un faux positif est une alerte alors qu'il n'existe pas de problème réel : Gitleaks peut reconnaître une chaîne de test inoffensive comme un secret ; Trivy peut attribuer par erreur une CVE à un paquet déjà corrigé par un rétroportage non reconnu. Une CVE réelle mais non exploitable dans notre contexte est plutôt une alerte non applicable qu'un faux positif de détection. Un faux négatif est un problème réel non détecté : un secret dont le format ne correspond à aucune règle Gitleaks, ou une vulnérabilité encore absente de la base Trivy. Le faux négatif est ici le plus dangereux, car une image ou un secret problématique peut franchir les contrôles et atteindre la production. Un faux positif peut néanmoins bloquer une livraison légitime ; il doit être analysé avant toute exception.
 
 ### 3. Pourquoi scanner l'image finale ?
 
