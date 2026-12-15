@@ -314,3 +314,13 @@ Preuves :
 | 02-dependance | image | Dépendance vulnérable détectée par Trivy. |
 | 03-secret | security | Secret fictif détecté par Gitleaks. |
 
+
+## A2.1 — Constats expérimentaux
+
+### Patch 01 — Test cassé
+
+PR #9 : `test` échoue (`Expected: 3`, `Received: 4`, 1 test échoué sur 4). Cause : `src/excuses/excuses.service.ts:35`, incrément des votes de 2 au lieu de 1. Gitleaks réussit ; image et déploiement ignorés. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580633283).
+
+### Patch 03 — Secret fictif
+
+PR #11 : Gitleaks détecte un secret (`leaks found: 1`, code 1) dans `src/integrations/github.ts` à la ligne 3. Les tests réussissent ; image et déploiement ignorés. Prédiction confirmée. Valeur du secret non reproduite. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580722909).
