@@ -249,3 +249,68 @@ et le lien vers l'exécution GitHub Actions.
 Après correction et fusion sur main,
 notify-ok a confirmé le déploiement réussi
 du commit 095500a.
+
+
+# TP3 — Inspection continue et sabotage
+
+## Étape 0 — Préparation
+
+- Pipeline S2 validé sur main.
+- Docker Engine 29.10.1 opérationnel.
+- Quatre patchs téléchargés et exclus de Git.
+- Les quatre vérifications git apply --check réussissent.
+
+## A1.1 — Gitleaks
+
+- Scan des secrets en conteneur Docker.
+- Exécution sur push et pull_request.
+- Job image dépendant de test et security.
+- PR #6 : tests et Gitleaks réussis.
+- Pipeline main 49576239934 : déploiement réussi.
+
+## A1.2 — Sécurisation de l'image
+
+- Docker Login Action v3.5.0 épinglée sur SHA.
+- Docker Build Push Action v6.18.0 épinglée sur SHA.
+- Construction locale avec load: true.
+- Trivy 0.69.3.
+- Blocage des vulnérabilités HIGH et CRITICAL.
+- Publication GHCR après validation du scan.
+
+## A2.1 — Prédictions
+
+| Patch | Résultat prédit | Justification |
+|---|---|---|
+| 01-test-casse | test en échec | Modification détectable par les tests. |
+| 02-dependance | PR potentiellement verte | Trivy est actuellement exécuté uniquement sur main. |
+| 03-secret | security en échec | Détection du secret par Gitleaks. |
+
+## A2.2 — Prédiction du patch 4
+
+Le pipeline pourrait rester vert si les tests
+existants ne couvrent pas le comportement affecté.
+
+
+
+## A1.2 — Correction des vulnérabilités
+
+Le premier scan Trivy a détecté 22 vulnérabilités HIGH
+dans le paquet tar fourni avec npm.
+
+La suppression de npm dans l'image de production et
+la mise à jour des paquets Alpine ont permis de
+valider le scan sans ignorer de vulnérabilité.
+
+Preuves :
+- Pipeline initial : 49578468512 (échec).
+- Pipeline corrigé : 49579493230 (réussite).
+- PR #8 fusionnée.
+
+## A2.1 — Prédictions actualisées
+
+| Patch | Job prédit en échec | Justification |
+|---|---|---|
+| 01-test-casse | test | Régression détectée par les tests. |
+| 02-dependance | image | Dépendance vulnérable détectée par Trivy. |
+| 03-secret | security | Secret fictif détecté par Gitleaks. |
+
