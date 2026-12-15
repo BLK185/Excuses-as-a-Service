@@ -54,7 +54,6 @@ jobs:
     needs: [test, security]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
-
     permissions:
       contents: read
       packages: write
@@ -62,20 +61,37 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
-      - name: Login to GHCR
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Prepare build metadata
+        id: metadata
+        run: |
+          echo "sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+          echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
-      - name: Build and push image
+      - name: Login to GHCR
+        uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: docker/build-push-action@263435318d21b8e681c14492fe198d362a7d2c83 # v6.18.0
+        with:
+          context: .
+          load: true
+          tags: excuses:ci
+          build-args: |
+            GIT_SHA=${{ steps.metadata.outputs.sha }}
+            BUILD_DATE=${{ steps.metadata.outputs.date }}
+
+      - name: Scan image (Trivy)
+        run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --severity HIGH,CRITICAL --exit-code 1 excuses:ci
+
+      - name: Push image to GHCR
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/excuses-as-a-service"
           TAG="sha-${GITHUB_SHA:0:7}"
-
-          docker build \
-            --build-arg GIT_SHA="${GITHUB_SHA:0:7}" \
-            --build-arg BUILD_DATE="$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            -t "${IMAGE}:${TAG}" \
-            .
-
+          docker tag excuses:ci "${IMAGE}:${TAG}"
           docker push "${IMAGE}:${TAG}"
 
   deploy:
