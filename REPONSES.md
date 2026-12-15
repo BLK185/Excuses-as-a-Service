@@ -233,9 +233,10 @@ Si cette condition était uniquement placée
 dans un step, le job pourrait être ignoré
 avant même d'atteindre ce step.
 
-Sur une pull request réussie, les jobs image
-et deploy sont ignorés, car aucune publication
-ni aucun déploiement ne sont nécessaires.
+À la fin du TP2, sur une pull request réussie, les jobs image
+et deploy étaient ignorés. Depuis le TP3, image exécute les scans
+et le smoke test sur les PR ; seuls la publication et le déploiement
+restent réservés aux pushes sur main.
 
 Un job ignoré n'est pas considéré comme un échec.
 
@@ -249,3 +250,149 @@ et le lien vers l'exécution GitHub Actions.
 Après correction et fusion sur main,
 notify-ok a confirmé le déploiement réussi
 du commit 095500a.
+
+
+# TP3 — Inspection continue et sabotage
+
+## Étape 0 — Préparation
+
+- Pipeline S2 validé sur main.
+- Docker Engine 29.10.1 opérationnel.
+- Quatre patchs téléchargés et exclus de Git.
+- Les quatre vérifications git apply --check réussissent.
+
+## A1.1 — Gitleaks
+
+- Scan des secrets en conteneur Docker.
+- Exécution sur push et pull_request.
+- Job image dépendant de test et security.
+- PR #6 : tests et Gitleaks réussis.
+- Pipeline main 49576239934 : déploiement réussi.
+
+## A1.2 — Sécurisation de l'image
+
+- Docker Login Action v3.5.0 épinglée sur SHA.
+- Docker Build Push Action v6.18.0 épinglée sur SHA.
+- Construction locale avec load: true.
+- Gitleaks v8.24.2 (scan de l'arbre courant, `--redact`).
+- Trivy 0.69.3 (`--severity HIGH,CRITICAL --exit-code 1`).
+- Scan de l'image sur PR et push ; authentification GHCR, publication et déploiement uniquement sur push main.
+- Blocage des vulnérabilités HIGH et CRITICAL.
+- Publication GHCR après validation du scan.
+
+## A1.2 — Correction des vulnérabilités
+
+Le premier scan Trivy a détecté 22 vulnérabilités HIGH
+dans le paquet tar fourni avec npm.
+
+La suppression de npm dans l'image de production et
+la mise à jour des paquets Alpine ont permis de
+valider le scan sans ignorer de vulnérabilité.
+
+Preuves :
+- Pipeline initial : 49578468512 (échec).
+- Pipeline corrigé : 49579493230 (réussite sur PR), puis 49579961408 (main, déploiement réussi).
+- PR #8 fusionnée.
+
+## A2.1 — Prédictions avant expérimentation
+
+La première hypothèse pour le patch 02 était une PR verte, car Trivy ne tournait initialement que sur main. Avant l'application des patchs, la PR #8 a étendu le scan aux PR ; la prédiction a donc été actualisée comme suit.
+
+| Patch | Job prédit en échec | Justification |
+|---|---|---|
+| 01-test-casse | test | Régression détectée par les tests. |
+| 02-dependance | image | Dépendance vulnérable détectée par Trivy. |
+| 03-secret | security | Secret fictif détecté par Gitleaks. |
+
+
+## A2.1 — Constats expérimentaux
+
+### Patch 01 — Test cassé
+
+PR #9 : `test` échoue (`Expected: 3`, `Received: 4`, 1 test échoué sur 4). Cause : `src/excuses/excuses.service.ts:35`, incrément des votes de 2 au lieu de 1. Gitleaks réussit ; image et déploiement ignorés. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580633283).
+
+### Patch 02 — Dépendance vulnérable
+
+PR #10 : tests et Gitleaks réussis ; Trivy échoue sur minimist 1.2.5 (CVE-2021-44906, CRITICAL ; version corrigée 1.2.6 dans la branche 1.x). Log : `Total: 1 (HIGH: 0, CRITICAL: 1)` ; code de sortie 1. Cause : `package.json:34` et `package-lock.json:7027`. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580677232).
+
+### Patch 03 — Secret fictif
+
+PR #11 : Gitleaks détecte un secret (`leaks found: 1`, code 1) dans `src/integrations/github.ts` à la ligne 3. Les tests réussissent ; image et déploiement ignorés. Prédiction confirmée. Valeur du secret non reproduite. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580722909).
+
+Les PR #9, #10 et #11 ont été fermées sans fusion ; main est restée sur 528f7ef pendant ces trois expérimentations.
+
+## A2.2 — Constat en production et rollback
+
+**Prédiction avant exécution :** le pipeline reste vert si les tests existants ne couvrent pas le comportement affecté ; une régression peut néanmoins apparaître en production.
+
+Le pipeline de la PR #12 (49581392846) réussit : tests, Gitleaks et Trivy. Après fusion (0c7cc3d), la version est confirmée par /version.
+
+| Route | Version sabotée 0c7cc3d | Après rollback 528f7ef |
+|---|---|---|
+| /health | 200 | 200 |
+| /version | 200 | 200 |
+| /excuses | 200 | 200 |
+| /excuses/random | 500 Internal server error | 200 |
+
+Le Deploy Hook Render a déclenché le déploiement dep-dcgm6q0m7kps73983rp0 de l’image sha-528f7ef. La version saine est confirmée à la quatrième tentative. Le code saboté a été conservé sur main jusqu'à l'expérience A2.3. Les journaux Render restent à relever ; le message HTTP 500 ne suffit pas à prouver le détail de l'exception serveur.
+
+Preuves : [PR #12](https://github.com/BLK185/Excuses-as-a-Service/pull/12), [pipeline main](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49581829133), sorties curl du 15 décembre 2026.
+
+## A2.3 — Smoke test avant publication
+
+Prédiction : le job image doit échouer sur GET /excuses/random (HTTP 500), après succès des tests, de Gitleaks et de Trivy. Le smoke test démarre une instance PostgreSQL 16 et l'image excuses:ci sur un réseau Docker isolé, contrôle /health puis /excuses/random avec curl -f. Les conteneurs et le réseau sont supprimés à la fin.
+
+La tentative de push direct sur main a été refusée (GH006 : PR obligatoire, contrôle test requis). La protection est conservée ; l'expérience est réalisée sur la PR #13, commit 2aad46f, avant annulation du patch 04. [Pipeline expérimental](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811).
+
+### A2.3 — Résultat expérimental
+
+Pipeline 49583309811, PR #13 : tests, Gitleaks et Trivy réussis. Le smoke test échoue sur GET /excuses/random avec HTTP 500 ; le journal de l'application confirme l'erreur PostgreSQL `function rand() does not exist`. La publication GHCR est ignorée. La prédiction est confirmée. [Preuve GitHub Actions](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583309811).
+
+### A2.3 — Correction et validation
+
+Le patch 04 a été annulé avec `git apply -R patches/04-piege-qui-passe.patch` (commit 9b3fe20). Le pipeline [49583544963](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49583544963) valide test, security, Trivy et smoke test. La PR #13 est fusionnée (066839d). Le [pipeline main 49584008488](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49584008488) est lancé ; validation finale du déploiement à confirmer. La protection de main a été conservée : la démonstration rouge puis verte a été effectuée sur PR ; la publication et le déploiement sont désactivés sur PR indépendamment du résultat du smoke test.
+
+## A2.4 — Fiche d'incident — Tirage aléatoire indisponible
+
+- **Date / Auteur de la fiche** : 15 décembre 2026 / Francis Boscarol.
+- **Commit / PR incriminé** : add1b6f, PR #12, fusion 0c7cc3d.
+- **Symptôme observé** : GET /excuses/random retourne HTTP 500, `{"statusCode":500,"message":"Internal server error"}`. Les routes /health, /version et /excuses restent à HTTP 200. Le smoke test reproduit le défaut et affiche `QueryFailedError: function rand() does not exist` (journal GitHub Actions du 15 décembre à 17 h 01 min 37 s CET). Le journal Render original n'a pas été récupéré ; le message SQL est attesté par le smoke test, pas par Render.
+- **Job(s) en échec** : aucun dans le pipeline initial 49581829133. Après ajout du smoke test, job image en échec sur l'étape Smoke test with PostgreSQL (49583309811), curl code 22 et étape code 1.
+- **Cause racine** : `src/excuses/excuses.service.ts:21`, dans findRandom(), remplacement de `.orderBy('RANDOM()')` par `.orderBy('RAND()')`. PostgreSQL ne fournit pas cette fonction RAND().
+- **Garde-fou qui aurait dû l'attraper** : test e2e de la route avec une vraie base PostgreSQL, ou smoke test de l'image finale.
+- **Pourquoi il est passé** : les tests existants ne détectaient pas cette requête invalide ; le lint et la compilation ne valident pas la sémantique SQL, Gitleaks cherche des secrets, Trivy des vulnérabilités connues.
+- **Correctif** : rollback Render vers sha-528f7ef (déploiement dep-dcgm6q0m7kps73983rp0), puis annulation du patch 04 par git apply -R, commit 9b3fe20, PR #13 validée et fusionnée. Le rollback a rétabli HTTP 200 sur /excuses/random.
+- **Action préventive** : conserver le smoke test de l'image finale avec PostgreSQL 16, après Trivy et avant push GHCR ; curl -f sur /excuses/random, nettoyage des conteneurs et réseau. Ajouter également un test e2e spécifique à cette route avec PostgreSQL et vérifier le job image avant fusion.
+
+## Partie B — Sous le capot
+
+### 1. Tag déplacé et épinglage SHA
+
+Dans le scénario du sujet, une référence uses: docker/build-push-action@v6 peut exécuter un autre commit si le tag v6 est déplacé. Un commit compromis pourrait exécuter du code dans le runner, accéder aux données ou jetons disponibles selon les permissions du job et altérer les artefacts. Un SHA complet fixe la révision examinée et empêche qu'un déplacement du tag change silencieusement le code exécuté. Il faut toutefois vérifier le commit choisi et suivre les mises à jour de sécurité. Dans notre workflow, login-action et build-push-action sont épinglées sur leurs SHA complets.
+
+### 2. Faux positif et faux négatif
+
+Un faux positif est une alerte alors qu'il n'existe pas de problème réel : Gitleaks peut reconnaître une chaîne de test inoffensive comme un secret ; Trivy peut attribuer par erreur une CVE à un paquet déjà corrigé par un rétroportage non reconnu. Une CVE réelle mais non exploitable dans notre contexte est plutôt une alerte non applicable qu'un faux positif de détection. Un faux négatif est un problème réel non détecté : un secret dont le format ne correspond à aucune règle Gitleaks, ou une vulnérabilité encore absente de la base Trivy. Le faux négatif est ici le plus dangereux, car une image ou un secret problématique peut franchir les contrôles et atteindre la production. Un faux positif peut néanmoins bloquer une livraison légitime ; il doit être analysé avant toute exception.
+
+### 3. Pourquoi scanner l'image finale ?
+
+npm audit examine les dépendances npm du projet, alors que Trivy examine les composants effectivement présents dans l'image, notamment les paquets système Alpine et les dépendances de production. Une image peut embarquer des composants absents du package.json de l'application, comme npm et son paquet tar, qui ont effectivement provoqué notre premier scan rouge. Inversement, des dépendances de développement ne sont pas forcément présentes dans l'image runtime. Les deux approches sont complémentaires. Scanner avant publication garantit que l'artefact contrôlé est celui destiné au déploiement.
+
+### 4. Placement des garde-fous pour /excuses/random
+
+| Garde-fou | Placement | Rôle |
+|---|---|---|
+| Lint | Job test, avant build | Conventions et erreurs statiques JavaScript/TypeScript. |
+| Test unitaire | Job test | Vérifier la logique du service indépendamment de la base ; ne suffit pas à valider le dialecte SQL. |
+| Test e2e | Job test, avec PostgreSQL | Vérifier la route HTTP et la requête réelle sur PostgreSQL. |
+| Gitleaks | Job security parallèle à test, avant image | Détecter les secrets dans l'arbre du dépôt. |
+| Trivy | Job image, après construction et avant publication | Détecter les vulnérabilités connues de l'image finale. |
+| Smoke test | Job image, après Trivy et avant push | Démarrer l'image finale avec PostgreSQL, contrôler /health et /excuses/random avec curl -f. |
+
+Le job image dépend de test et security ; deploy dépend de image. Un échec bloque donc les étapes suivantes sur main.
+
+### 5. Garde-fous ayant arrêté les patchs 1 à 3
+
+- Patch 01 : test unitaire (votes attendus 3, obtenus 4). Le lint ne voit pas une erreur métier dans une addition valide, Gitleaks et Trivy n'analysent pas cette logique, et le smoke test actuel ne teste que la route aléatoire. Un e2e ciblant les votes aurait aussi pu détecter la régression, mais le pipeline s'est arrêté au test unitaire.
+- Patch 02 : Trivy détecte minimist 1.2.5, CVE-2021-44906, CRITICAL. Les tests fonctionnels, le lint et le smoke test ne recherchent pas les CVE ; Gitleaks recherche des secrets, pas les dépendances vulnérables. Le paquet peut fonctionner normalement malgré la vulnérabilité.
+- Patch 03 : Gitleaks détecte un secret fictif dans le code. Les tests et le lint peuvent accepter une chaîne syntaxiquement valide ; Trivy est ici configuré comme contrôle de vulnérabilités HIGH/CRITICAL et n'est pas le garde-fou dédié au secret dans le dépôt. Le smoke test n'exerce pas cette intégration. Un autre scanner de secrets pourrait aussi le détecter ; il ne faut pas affirmer qu'aucun outil ne le pourrait en principe.
