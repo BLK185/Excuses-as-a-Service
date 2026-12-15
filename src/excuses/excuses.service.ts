@@ -32,7 +32,7 @@ export class ExcusesService {
     if (!excuse) {
       throw new NotFoundException(`Excuse ${id} introuvable`);
     }
-    excuse.votes += 1;
+    excuse.votes += 2;
     return this.excuses.save(excuse);
   }
 }
