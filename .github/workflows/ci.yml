@@ -52,7 +52,6 @@ jobs:
 
   image:
     needs: [test, security]
-    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -68,6 +67,7 @@ jobs:
           echo "date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
 
       - name: Login to GHCR
+        if: github.event_name == 'push'
         uses: docker/login-action@184bdaa0721073962dff0199f1fb9940f07167d1 # v3.5.0
         with:
           registry: ghcr.io
@@ -88,6 +88,7 @@ jobs:
         run: docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.69.3 image --severity HIGH,CRITICAL --exit-code 1 excuses:ci
 
       - name: Push image to GHCR
+        if: github.event_name == 'push'
         run: |
           IMAGE="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/excuses-as-a-service"
           TAG="sha-${GITHUB_SHA:0:7}"
@@ -96,6 +97,7 @@ jobs:
 
   deploy:
     needs: image
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
 
     steps:
