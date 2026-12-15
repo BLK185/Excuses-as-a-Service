@@ -94,3 +94,158 @@ En production, DATABASE_URL utilise le nom
 du serveur PostgreSQL distant fourni par Neon,
 avec une connexion chiffrée.
 
+
+---
+
+# TP2 — Le pipeline de bout en bout
+
+# Partie B — Sous le capot
+
+## 1. actions/checkout et actions/setup-node
+
+L'action actions/checkout récupère le dépôt Git
+et place les fichiers du commit à tester dans
+le répertoire de travail du runner.
+
+Elle est nécessaire avant npm ci, car cette
+commande utilise package.json et package-lock.json.
+
+L'action actions/setup-node configure la version
+de Node.js utilisée par le runner. Dans notre
+pipeline, nous utilisons Node.js 24 ainsi que
+le cache npm.
+
+Sans setup-node, le runner pourrait utiliser
+une version de Node.js incompatible avec
+l'application, voire ne pas disposer de Node.js.
+
+## 2. sha-… vs latest
+
+Le tag latest peut être réattribué à une nouvelle
+image et ne permet pas d'identifier précisément
+le commit correspondant.
+
+Le tag sha-… associe une image Docker à un
+commit Git précis, ce qui facilite la traçabilité
+des versions et la reproductibilité du déploiement.
+
+Lors de notre TP, nous avons effectué un retour
+arrière de sha-8139729 vers sha-aa910c9 en
+modifiant le paramètre imgURL du Deploy Hook Render.
+
+Nous avons ensuite restauré sha-8139729.
+
+Le retour arrière ne nécessite donc pas de
+recompiler l'application lorsque l'ancienne
+image est encore disponible dans GHCR.
+
+## 3. GITHUB_TOKEN vs PAT
+
+GITHUB_TOKEN est généré automatiquement par
+GitHub Actions pour chaque job.
+
+Il possède une durée de vie limitée et ses
+permissions peuvent être définies dans le workflow.
+
+Dans notre job image, nous utilisons :
+
+- contents: read
+- packages: write
+
+Ces permissions permettent de récupérer le code
+et de publier l'image dans GHCR.
+
+Un PAT (Personal Access Token) est associé à
+un utilisateur et doit être créé, stocké et
+renouvelé manuellement.
+
+GITHUB_TOKEN limite les risques liés à la
+conservation d'un jeton permanent.
+
+Il reste toutefois limité aux permissions
+accordées et, principalement, au dépôt
+dans lequel le workflow s'exécute.
+
+## 4. Secrets et variables
+
+RENDER_DEPLOY_HOOK est un secret, car son URL
+permet de déclencher un déploiement Render.
+
+Sa divulgation pourrait permettre à une personne
+non autorisée de déclencher des déploiements.
+
+APP_URL est une variable, car elle contient
+uniquement l'adresse publique de notre API.
+
+Dans notre pipeline :
+
+- RENDER_DEPLOY_HOOK : secret GitHub.
+- DISCORD_WEBHOOK_URL : secret GitHub.
+- APP_URL : variable GitHub.
+
+En cas de fuite du Deploy Hook, il faut
+régénérer son URL dans Render et mettre à jour
+le secret correspondant dans GitHub Actions.
+
+## 5. CI vs CD, livraison vs déploiement
+
+L'intégration continue (CI) permet de vérifier
+automatiquement la qualité et le fonctionnement
+du code à chaque modification.
+
+Dans notre pipeline, le job test exécute :
+
+- npm ci
+- npm run lint
+- npm run build
+- npm test
+- npm run test:e2e
+
+La livraison continue consiste à produire un
+artefact prêt à être déployé, tout en conservant
+une intervention manuelle pour le déploiement.
+
+Le déploiement continu automatise également
+la mise en production après validation des tests.
+
+Dans notre pipeline, le job image construit
+et publie l'image Docker dans GHCR.
+
+Le job deploy déclenche automatiquement Render
+et vérifie que /version retourne le SHA attendu.
+
+Notre pipeline réalise donc du déploiement
+continu après chaque fusion réussie sur main.
+
+## 6. if: failure()
+
+Le job notify-ko dépend des jobs test, image
+et deploy.
+
+Par défaut, un job dépendant d'un autre job
+en échec est ignoré.
+
+La condition if: failure() permet au job
+notify-ko de s'exécuter lorsqu'un job dont
+il dépend, directement ou indirectement, échoue.
+
+Si cette condition était uniquement placée
+dans un step, le job pourrait être ignoré
+avant même d'atteindre ce step.
+
+Sur une pull request réussie, les jobs image
+et deploy sont ignorés, car aucune publication
+ni aucun déploiement ne sont nécessaires.
+
+Un job ignoré n'est pas considéré comme un échec.
+
+Lors de notre test, nous avons remplacé
+npm run lint par npm run lintt.
+
+Le job test a échoué et notify-ko a transmis
+une notification Discord contenant le SHA
+et le lien vers l'exécution GitHub Actions.
+
+Après correction et fusion sur main,
+notify-ok a confirmé le déploiement réussi
+du commit 095500a.
