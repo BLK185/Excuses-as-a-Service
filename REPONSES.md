@@ -328,3 +328,18 @@ PR #11 : Gitleaks détecte un secret (`leaks found: 1`, code 1) dans `src/integr
 ### Patch 02 — Dépendance vulnérable
 
 PR #10 : tests et Gitleaks réussis ; Trivy échoue sur minimist 1.2.5 (CVE-2021-44906). Cause : `package.json:34` et `package-lock.json:7027`. Prédiction confirmée. [Pipeline](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49580677232).
+
+## A2.2 — Constat en production et rollback
+
+Le pipeline de la PR #12 (49581392846) réussit : tests, Gitleaks et Trivy. Après fusion (0c7cc3d), la version est confirmée par /version.
+
+| Route | Version sabotée 0c7cc3d | Après rollback 528f7ef |
+|---|---|---|
+| /health | 200 | 200 |
+| /version | 200 | 200 |
+| /excuses | 200 | 200 |
+| /excuses/random | 500 Internal server error | 200 |
+
+Le Deploy Hook Render a déclenché le déploiement dep-dcgm6q0m7kps73983rp0 de l’image sha-528f7ef. La version saine est confirmée à la quatrième tentative. Le code saboté reste sur main pour l'expérience A2.3. Les journaux Render restent à relever ; le message HTTP 500 ne suffit pas à prouver le détail de l'exception serveur.
+
+Preuves : [PR #12](https://github.com/BLK185/Excuses-as-a-Service/pull/12), [pipeline main](https://github.com/BLK185/Excuses-as-a-Service/actions/runs/49581829133), sorties curl du 15 décembre 2026.
